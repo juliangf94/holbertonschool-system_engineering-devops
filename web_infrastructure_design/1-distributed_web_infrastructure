@@ -1,0 +1,98 @@
+https://imgur.com/a/5Hnga7s
+
+---
+
+## Why each additional element?
+
+**Load balancer (HAProxy)**
+A single server cannot handle high traffic and is a SPOF. HAProxy sits in
+front of both servers and distributes incoming requests between them. If one
+server goes down, HAProxy routes all traffic to the other.
+
+**Second server**
+Having two servers provides redundancy and horizontal scalability. If Server 1
+fails, Server 2 keeps the site available. Together they can handle roughly
+twice the traffic of a single server.
+
+**MySQL Primary-Replica cluster**
+A single database is a SPOF and a write bottleneck. The Primary-Replica setup
+replicates data from the Primary to the Replica, providing data redundancy and
+allowing read operations to be distributed across both nodes.
+
+---
+
+## Load balancer distribution algorithm
+
+HAProxy is configured with **Round Robin**.
+
+How it works: each new incoming request is forwarded to the next server in a
+rotating sequence. Request 1 → Server 1, Request 2 → Server 2, Request 3 →
+Server 1, and so on. Every server receives an equal share of requests over
+time. It works best when servers have similar hardware capacity and requests
+have similar processing cost.
+
+---
+
+## Active-Active vs Active-Passive
+
+This setup uses **Active-Active**.
+
+**Active-Active:** both servers are running and serving real traffic
+simultaneously. The load balancer distributes requests between them. Higher
+throughput and no wasted idle capacity.
+
+**Active-Passive:** one server handles all traffic (active) while the other
+sits idle waiting for a failure (passive). When the active server goes down,
+the passive server takes over. Half the capacity is wasted during normal
+operation, but failover is straightforward.
+
+---
+
+## How a Primary-Replica (Master-Slave) database cluster works
+
+1. The **Primary** node accepts all write operations (INSERT, UPDATE, DELETE).
+2. Every write is recorded in the Primary's binary log.
+3. The **Replica** node connects to the Primary, reads the binary log, and
+   applies the same operations to its own copy of the data.
+4. Replication is usually asynchronous: the Primary does not wait for the
+   Replica to confirm before acknowledging the write to the application.
+5. The Replica can serve SELECT (read) queries, offloading read traffic from
+   the Primary.
+
+---
+
+## Difference between Primary and Replica in regard to the application
+
+**Primary node:**
+- Handles all write operations (INSERT, UPDATE, DELETE).
+- The application must always direct writes to the Primary.
+- Source of truth for the data.
+
+**Replica node:**
+- Handles read-only operations (SELECT).
+- The application can direct read queries here to reduce load on the Primary.
+- If the Primary fails, the Replica can be promoted to Primary (manual or
+  automatic depending on configuration).
+
+---
+
+## Issues with this infrastructure
+
+### SPOF
+The **load balancer** is a single point of failure. If HAProxy crashes, no
+traffic reaches either server and the site goes down completely, despite
+having two backend servers. Also, if the Primary database fails and there is
+no automatic failover configured, write operations stop.
+
+### Security issues
+- **No firewall:** all ports on all servers are exposed to the internet.
+  An attacker can directly reach the application servers and database ports
+  (e.g., MySQL on port 3306) without any filtering.
+- **No HTTPS:** traffic between the user's browser and the load balancer is
+  unencrypted. Credentials, session tokens, and data are transmitted in
+  plain text and can be intercepted (man-in-the-middle attacks).
+
+### No monitoring
+There is no system tracking server health, resource usage (CPU, RAM, disk),
+response times, or error rates. If a server goes down or is overloaded, no
+alert is triggered and the issue may go undetected until users report it.

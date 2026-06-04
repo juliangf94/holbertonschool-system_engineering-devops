@@ -1,0 +1,62 @@
+https://imgur.com/a/CcjY4yv
+---
+
+## What is a server?
+A server is a physical or virtual machine that runs software and provides
+services to other computers (clients) over a network. In this infrastructure,
+the single server at IP 8.8.8.8 hosts all components: web server, application
+server, codebase, and database.
+
+## What is the role of the domain name?
+The domain name (foobar.com) provides a human-readable address that maps to
+the server's IP address (8.8.8.8). Without it, users would have to type the
+raw IP. The DNS system translates www.foobar.com into 8.8.8.8 so the browser
+knows where to connect.
+
+## What type of DNS record is "www" in www.foobar.com?
+It is an A record. An A record maps a hostname directly to an IPv4 address.
+In this case: www.foobar.com → 8.8.8.8.
+(It could also be a CNAME pointing to foobar.com, which itself has an A record.)
+
+## What is the role of the web server?
+Nginx acts as the web server. It:
+- Listens on port 80 (HTTP) and 443 (HTTPS)
+- Serves static files (images, CSS, JS) directly
+- Forwards dynamic requests to the application server (Gunicorn) via a
+  Unix socket or local TCP port
+
+## What is the role of the application server?
+Gunicorn (or any WSGI/application server) runs the application code (Python,
+PHP, Ruby, etc.). It receives requests from Nginx, executes the business logic,
+queries the database if needed, and returns the generated response (HTML, JSON)
+back to Nginx.
+
+## What is the role of the database?
+MySQL stores and manages all persistent data (users, posts, sessions, etc.).
+The application server connects to it to read and write data using SQL queries.
+
+## What is the server using to communicate with the user's computer?
+HTTP (Hypertext Transfer Protocol) or HTTPS (HTTP over TLS) over TCP/IP.
+- TCP/IP is the transport layer that handles packet delivery.
+- HTTP/HTTPS is the application layer protocol for web communication.
+
+---
+
+## Issues with this infrastructure
+
+### SPOF (Single Point of Failure)
+The entire stack runs on one server. If the hardware fails, the network goes
+down, or any critical service crashes (Nginx, Gunicorn, MySQL), the website
+becomes completely unavailable. There is no redundancy at any layer.
+
+### Downtime when maintenance is needed
+Any update that requires restarting Nginx or the application server causes
+downtime. For example: deploying new code, updating SSL certificates, or
+applying OS patches. With a single server there is no way to perform a
+rolling deployment without taking the site offline.
+
+### Cannot scale if too much incoming traffic
+A single server has fixed CPU, RAM, and bandwidth. If traffic spikes beyond
+the server's capacity, requests queue up and response times degrade or
+connections are dropped. There is no horizontal scaling (adding more servers)
+or automatic vertical scaling in place.

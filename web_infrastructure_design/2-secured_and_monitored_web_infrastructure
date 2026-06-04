@@ -1,0 +1,138 @@
+https://imgur.com/a/V8pNcEw
+
+---
+
+## Why each additional element?
+
+**3 Firewalls**
+Firewalls filter incoming and outgoing network traffic based on a set of
+rules. One firewall is placed in front of the load balancer (filters traffic
+from the internet), and one in front of each backend server (filters traffic
+from the load balancer layer). Without firewalls, all ports on every server
+are exposed and reachable by anyone on the internet, including sensitive
+ports like MySQL (3306) and SSH (22).
+
+**1 SSL certificate**
+The SSL certificate is installed on the load balancer to enable HTTPS.
+It allows the server to prove its identity to the browser and establishes
+an encrypted TLS session. Without it, all data (passwords, tokens, personal
+information) travels in plain text and can be read or modified by any
+third party on the network path.
+
+**3 Monitoring clients (Sumo Logic agents)**
+One monitoring agent runs on each server (load balancer + 2 backend servers).
+Agents continuously collect system metrics (CPU, RAM, disk, network) and
+application logs, then forward them to the central monitoring service
+(Sumo Logic). This gives visibility into the health and behavior of every
+component in the infrastructure.
+
+---
+
+## What are firewalls for?
+
+A firewall is a network security device (hardware or software) that monitors
+and controls incoming and outgoing traffic based on predefined security rules.
+It acts as a barrier between a trusted internal network and untrusted external
+networks.
+
+In this infrastructure:
+- Firewall 1 (in front of LB): allows only ports 80 and 443 from the internet;
+  drops everything else.
+- Firewall 2 & 3 (in front of each server): allow only traffic coming from the
+  load balancer on the application port; block direct internet access and
+  database ports.
+
+---
+
+## Why is traffic served over HTTPS?
+
+HTTPS = HTTP + TLS (Transport Layer Security). It provides:
+
+- **Encryption:** all data exchanged between the browser and the server is
+  encrypted. Even if a packet is intercepted, the content is unreadable.
+- **Authentication:** the SSL certificate proves that the server is the
+  legitimate owner of www.foobar.com, preventing impersonation attacks.
+- **Integrity:** TLS ensures data has not been tampered with in transit
+  (man-in-the-middle protection).
+
+Without HTTPS, credentials, session cookies, and any user data are exposed
+to anyone who can observe the network traffic (ISPs, public Wi-Fi, etc.).
+
+---
+
+## What is monitoring used for?
+
+Monitoring continuously observes the state of the infrastructure and
+application to:
+- Detect failures and degraded performance before users report them.
+- Track resource consumption trends (CPU, memory, disk) to plan capacity.
+- Measure application-level metrics (response time, error rate, QPS).
+- Trigger alerts when thresholds are exceeded (e.g., CPU > 90%).
+- Provide historical data for debugging incidents after they occur.
+
+Key principle: "You cannot fix or improve what you cannot measure."
+
+---
+
+## How does the monitoring tool collect data?
+
+The monitoring client (agent) installed on each server:
+1. Reads system metrics from the OS (CPU, RAM, disk I/O, network).
+2. Tails application log files (Nginx access/error logs, app logs).
+3. Optionally scrapes application endpoints that expose metrics
+   (e.g., Nginx stub status, app health endpoints).
+4. Packages the collected data and sends it to the central monitoring
+   service (Sumo Logic) over HTTPS at regular intervals (push model).
+
+The central service stores, indexes, and visualizes the data, and fires
+alerts based on configured rules.
+
+---
+
+## How to monitor web server QPS (Queries Per Second)
+
+1. Enable the **Nginx stub status module** by adding to the Nginx config:
+   ```
+   location /nginx_status {
+       stub_status on;
+       allow 127.0.0.1;
+       deny all;
+   }
+   ```
+2. Configure the monitoring agent to scrape `/nginx_status` at regular
+   intervals. This endpoint exposes the total number of requests handled.
+3. The agent calculates the rate (requests per second) by comparing the
+   counter value between two consecutive scrapes.
+4. The metric is sent to Sumo Logic where you can set alert thresholds
+   and visualize QPS over time on a dashboard.
+
+---
+
+## Issues with this infrastructure
+
+### Terminating SSL at the load balancer level is an issue
+When SSL is terminated at the load balancer, the connection between the
+load balancer and the backend servers is unencrypted (plain HTTP). If an
+attacker gains access to the internal network or compromises any server,
+they can read all traffic in plain text. The encryption only protects the
+user-to-LB segment, not the full end-to-end path.
+
+### Only one MySQL server capable of accepting writes is an issue
+The Primary database is a SPOF for all write operations. If it goes down:
+- INSERT, UPDATE, and DELETE queries fail immediately.
+- The application is partially broken (reads from Replica still work,
+  but any action that requires writing data fails).
+- Recovery requires manual intervention to promote the Replica to Primary,
+  which takes time and risks data loss due to replication lag.
+
+### Having servers with all the same components is a problem
+When the database, web server, and application server all run on the same
+machine:
+- **Resource contention:** the database competes with the app server for
+  CPU and RAM, degrading performance for both.
+- **Blast radius:** a failure, security breach, or misconfiguration on one
+  component can take down all components on that server simultaneously.
+- **No independent scaling:** if the database needs more resources, you must
+  scale the entire server (adding unused web/app capacity), and vice versa.
+- **Security risk:** a vulnerability in the web layer gives an attacker
+  direct access to the database process running on the same machine.

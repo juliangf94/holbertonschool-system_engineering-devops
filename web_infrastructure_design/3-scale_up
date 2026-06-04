@@ -1,0 +1,66 @@
+https://imgur.com/a/8DqZ9oi
+
+---
+
+## Application server vs web server
+
+**Web server (Nginx):**
+Accepts and fulfills client requests for static content (HTML files, images,
+CSS, JS, video). It speaks HTTP, handles TLS termination, and acts as a
+reverse proxy — forwarding dynamic requests to the application server.
+It does not execute business logic or generate dynamic content on its own.
+
+**Application server (Gunicorn / uWSGI):**
+Provides access to business logic and generates dynamic content. It executes
+the application code (Python, Ruby, PHP, etc.), processes data, and produces
+a response. It communicates with the web server via a protocol such as
+FastCGI, uWSGI, or a Unix socket — not necessarily plain HTTP.
+
+**How they work together:**
+```
+User → Nginx (static files served directly)
+     → Nginx → Gunicorn (dynamic requests proxied)
+                       → MySQL (data queries)
+```
+Separating them allows each to be scaled, configured, and secured
+independently.
+
+---
+
+## Why each additional element?
+
+**Second load balancer (HAProxy cluster)**
+The single load balancer in Task 2 was a SPOF: if it crashed, the entire
+site went down regardless of the backend servers being healthy. Adding a
+second HAProxy configured in a cluster (using Keepalived or a similar
+mechanism) eliminates this SPOF. Both load balancers share a virtual IP
+(VIP). If the active one fails, the passive one takes over automatically
+within seconds — users experience no downtime.
+
+**Dedicated web server (Nginx only)**
+Separating Nginx from the application server means:
+- Nginx can be tuned exclusively for handling HTTP connections and serving
+  static content without competing for resources with the application code.
+- If the application server crashes or needs to be restarted, Nginx stays
+  up and can serve cached or static content independently.
+- The attack surface is smaller: a vulnerability in the application code
+  cannot directly affect the web-facing layer.
+
+**Dedicated application server (Gunicorn + codebase only)**
+Isolating the application logic means:
+- The application server gets all available CPU and RAM for executing
+  business logic, without contention from Nginx or MySQL.
+- It can be scaled independently: if the bottleneck is compute (CPU-heavy
+  processing), more application server nodes can be added without touching
+  the web or database tier.
+- Deployments only require restarting the application server, not the
+  entire stack.
+
+**Dedicated database server (MySQL only)**
+Running MySQL on its own server means:
+- The database gets dedicated I/O, CPU, and RAM — critical for query
+  performance, especially under high write load.
+- The database server can be hardened independently (stricter firewall
+  rules, no public-facing ports, encrypted disk).
+- Database scaling (adding replicas, switching to a cluster) does not
+  require changes to the web or application tier.
